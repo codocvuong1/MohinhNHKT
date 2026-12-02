@@ -6,14 +6,6 @@
   <meta name="theme-color" content="#0d121a">
   <title>Mô Hình 3D Nhà Tre 6 Người — Tỷ Lệ 1:25</title>
   <link rel="stylesheet" href="styles.css">
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body data-backdrop="dark">
   <!-- Full-bleed 3D Viewport -->
@@ -204,43 +196,123 @@
     <div id="bom-body" class="bom-dialog-body"></div>
   </dialog>
 
-  <!-- Classic local scripts for universal file:// and http:// compatibility -->
-  <script src="js/specs-data.js"></script>
-  <script src="js/textures.js"></script>
-  <script src="js/model-builder.js"></script>
-  <script src="js/app.js"></script>
-
+  <!-- Tự động tìm tệp ở cả thư mục ./js/ và thư mục gốc ./ -->
   <script type="module">
-    async function start() {
-      try {
-        const [THREE, controlsMod] = await Promise.all([
-          import('three'),
-          import('three/addons/controls/OrbitControls.js')
-        ]);
-        window.BambooHouse.boot({
-          THREE,
-          OrbitControls: controlsMod.OrbitControls
-        });
-      } catch (err) {
-        console.warn('jsDelivr failed, falling back to unpkg...', err);
+    const loaderEl = document.getElementById('scene-loader');
+    function showError(msg, detail) {
+      if (loaderEl) {
+        loaderEl.innerHTML = `<div style="max-width:420px;padding:18px;text-align:center;line-height:1.55;">
+          <strong style="display:block;margin-bottom:8px;color:#eab866;">${msg}</strong>
+          <span style="font-size:13px;color:#c9d2df;">${detail}</span>
+        </div>`;
+      }
+    }
+
+    function loadClassicScript(url) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = url;
+        s.async = false;
+        s.onload = () => resolve(url);
+        s.onerror = () => {
+          s.remove();
+          reject(new Error('Không tải được tệp: ' + url));
+        };
+        document.body.appendChild(s);
+      });
+    }
+
+    async function loadAppScripts() {
+      const files = ['specs-data.js', 'textures.js', 'model-builder.js', 'app.js'];
+      for (const file of files) {
         try {
-          const [THREE, controlsMod] = await Promise.all([
-            import('https://unpkg.com/three@0.170.0/build/three.module.js?module'),
-            import('https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js?module')
-          ]);
-          window.BambooHouse.boot({
-            THREE,
-            OrbitControls: controlsMod.OrbitControls
-          });
-        } catch (err2) {
-          const loader = document.getElementById('scene-loader');
-          if (loader) {
-            loader.innerHTML = '<span>Không thể tải thư viện Three.js. Vui lòng kiểm tra kết nối mạng.</span>';
-          }
-          console.error(err2);
+          await loadClassicScript('./js/' + file);
+        } catch (_) {
+          await loadClassicScript('./' + file);
         }
       }
     }
+
+    async function loadThreeModules() {
+      const sources = [
+        {
+          name: 'local-root',
+          three: './three.module.min.js',
+          controls: './OrbitControls.js'
+        },
+        {
+          name: 'local-js',
+          three: './js/three.module.min.js',
+          controls: './js/OrbitControls.js'
+        },
+        {
+          name: 'esm.sh',
+          three: 'https://esm.sh/three@0.170.0',
+          controls: 'https://esm.sh/three@0.170.0/examples/jsm/controls/OrbitControls.js'
+        },
+        {
+          name: 'jsdelivr-esm',
+          three: 'https://cdn.jsdelivr.net/npm/three@0.170.0/+esm',
+          controls: 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js/+esm'
+        }
+      ];
+
+      let lastErr = null;
+      for (const src of sources) {
+        try {
+          const [THREE, controlsMod] = await Promise.all([
+            import(src.three),
+            import(src.controls)
+          ]);
+          if (THREE && controlsMod && controlsMod.OrbitControls) {
+            return { THREE, OrbitControls: controlsMod.OrbitControls, source: src.name };
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn('Nguồn Three.js "' + src.name + '" không khả dụng:', err);
+        }
+      }
+      throw lastErr || new Error('Không thể nạp Three.js từ mọi nguồn.');
+    }
+
+    async function start() {
+      try {
+        await loadAppScripts();
+      } catch (err) {
+        console.error(err);
+        showError(
+          'Thiếu tệp mã nguồn mô hình',
+          'Không tìm thấy các tệp specs-data.js, textures.js, model-builder.js hoặc app.js trên máy chủ (cần nằm trong thư mục js/ hoặc cùng cấp với index.html).'
+        );
+        return;
+      }
+
+      let threeDeps;
+      try {
+        threeDeps = await loadThreeModules();
+      } catch (err) {
+        console.error(err);
+        showError(
+          'Không thể tải thư viện Three.js',
+          'Trình duyệt không tải được three.module.min.js và OrbitControls.js từ máy chủ lẫn CDN. Hãy tải thêm 2 tệp three.module.min.js và OrbitControls.js lên GitHub cùng cấp với index.html.'
+        );
+        return;
+      }
+
+      try {
+        window.BambooHouse.boot({
+          THREE: threeDeps.THREE,
+          OrbitControls: threeDeps.OrbitControls
+        });
+      } catch (err) {
+        console.error(err);
+        showError(
+          'Không thể khởi tạo khung hình 3D WebGL',
+          'Trình duyệt hoặc thiết bị hiện tại không hỗ trợ WebGL hoặc gặp lỗi dựng hình: ' + (err && err.message ? err.message : err)
+        );
+      }
+    }
+
     start();
   </script>
 </body>
